@@ -39,7 +39,6 @@ import {
   intersectParticipationCeilings,
   resolveParticipationTools,
   type ParticipationCeiling,
-  gateParticipationTool,
   holdParticipationTool,
   rebindHeldParticipationTool,
 } from "./participation-ceiling.js";
@@ -231,7 +230,9 @@ it("keeps a held participant gate held across copies and inert where it cannot b
   const execute = vi.fn();
   const gated = holdParticipationTool({ ...createStubTool("browser"), execute }, ceiling);
   expect(isInertAgentToolGate(gated)).toBe(false);
-  expect(isInertAgentToolGate(gateParticipationTool(createStubTool("browser"), ceiling))).toBe(true);
+  expect(isInertAgentToolGate(gateParticipationTool(createStubTool("browser"), ceiling))).toBe(
+    true,
+  );
   const copied = copyAgentToolMetadata(gated, { ...gated, parameters: { type: "object" } });
   const wrap = vi.fn((source: ReturnType<typeof createStubTool>) => source);
   expect(rebindHeldParticipationTool(copied, wrap)).toBeDefined();
