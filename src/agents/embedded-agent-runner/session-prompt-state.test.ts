@@ -979,6 +979,14 @@ describe("session tool surface", () => {
           "main",
         ),
       ).toBe(false);
+      const quickjs = { tools: { codeMode: { enabled: true, executor: "quickjs" as const } } };
+      expect(participationSplitsToolSeries({ ...attempt, config: quickjs }, "main")).toBe(false);
+      expect(
+        participationSplitsToolSeries(
+          { ...attempt, config: { ...quickjs, plugins: { deny: ["code-mode-quickjs"] } } },
+          "main",
+        ),
+      ).toBe(true);
       const sharedPolicy = resolveSessionToolPolicyDigest({}, "main");
       const codeModePolicy = resolveSessionToolPolicyDigest({}, "main", undefined, true);
       expect(codeModePolicy).not.toBe(sharedPolicy);

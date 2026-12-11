@@ -19,6 +19,7 @@ import { useSessionStoreTempDirs } from "../test-utils/session-state-cleanup.js"
 import { createTestOperatorAuthority } from "./admitted-run-context.test-support.js";
 import { isAgentToolExecutionAvailable } from "./agent-tool-availability.js";
 import { createOpenClawCodingTools, createOpenClawCodingToolsInternal } from "./agent-tools.js";
+import { isCodeModeControlTool } from "./code-mode-control-tools.js";
 import {
   applyCodeModeCatalog,
   buildCodeModeCatalogPrompt,
@@ -27,12 +28,18 @@ import {
 import { prepareConversationCapabilityProfile } from "./conversation-capability-profile.js";
 import { applyFinalEffectiveToolPolicy } from "./embedded-agent-runner/effective-tool-policy.js";
 import {
+  participationDisablesCodeMode,
+  participationSplitsToolSeries,
+} from "./embedded-agent-runner/run/participation-tool-series.js";
+import {
   clearEmbeddedSessionPromptStates,
   persistSessionSystemPrompt,
   prepareSessionSystemPrompt,
   prepareSessionToolSurface,
   retainEmbeddedSessionPromptState,
 } from "./embedded-agent-runner/session-prompt-state.js";
+import { resolveSessionToolPolicyDigest } from "./embedded-agent-runner/session-tool-checkpoint.js";
+import { createAgentHarnessToolSurfaceRuntimeCore } from "./harness/tool-surface-bridge.js";
 import { createOpenClawTools } from "./openclaw-tools.js";
 import { participationAllowsTool } from "./participation-ceiling.js";
 import { prepareParticipationTestRun } from "./participation-ceiling.test-support.js";
@@ -834,3 +841,78 @@ it("keeps one owner list across a participant turn in a shared session", async (
   });
   expect(isAgentToolExecutionAvailable(guestTurn.find((tool) => tool.name === "read")!)).toBe(true);
 });
+
+it.each([
+  ["quickjs", true],
+  ["node", false],
+] as const)(
+  "gives a participant the owner's Code Mode surface and pin only under %s",
+  async (executor, shared) => {
+    const { sessionKey, sessionConfig, operator } = await webchatSession();
+    const codeModeConfig: OpenClawConfig = {
+      ...sessionConfig,
+      tools: { ...sessionConfig.tools, codeMode: { enabled: true, executor } },
+    };
+    setRuntimeConfigSnapshot(codeModeConfig);
+    const owner: ToolOptions = { ...operator, config: codeModeConfig };
+    const participant = prepareParticipationTestRun({
+      kind: "send",
+      profileId: "guest-profile",
+      sessionKey,
+    });
+    const authority = participant.pluginExecutionAuthority;
+    const attempt = {
+      config: codeModeConfig,
+      provider: "anthropic",
+      modelId: "claude-test",
+      participationCeiling: authority.participationCeiling,
+    };
+    const compact = (tools: ReturnType<typeof createOpenClawCodingTools>, guest: boolean) => {
+      const runtime = createAgentHarnessToolSurfaceRuntimeCore(
+        {
+          config: codeModeConfig,
+          agentId: "main",
+          sessionKey,
+          modelToolsEnabled: true,
+          codeModeOverride:
+            guest && participationDisablesCodeMode(attempt, "main") ? false : undefined,
+        },
+        guest ? authority : undefined,
+      );
+      onTestFinished(runtime.cleanup);
+      return runtime.compactTools(tools, { localModelLeanApplied: true }).tools;
+    };
+    const ownerTools = compact(createOpenClawCodingTools(owner), false);
+    const guestTools = compact(
+      createOpenClawCodingToolsInternal({
+        ...owner,
+        unverifiedExecutionPolicy: true,
+        senderId: "guest",
+        senderIsOwner: false,
+        pluginExecutionAuthority: authority,
+      }),
+      true,
+    );
+    const ownerPin = resolveSessionToolPolicyDigest(codeModeConfig, "main");
+    const guestPin = resolveSessionToolPolicyDigest(
+      codeModeConfig,
+      "main",
+      undefined,
+      participationSplitsToolSeries(attempt, "main"),
+    );
+    expect(ownerTools.find((tool) => tool.name === "exec")).toSatisfy(isCodeModeControlTool);
+    if (shared) {
+      expect(surface(guestTools)).toEqual(surface(ownerTools));
+      expect(guestPin).toBe(ownerPin);
+      for (const name of ["exec", "wait"]) {
+        const control = guestTools.find((tool) => tool.name === name);
+        expect(control).toSatisfy(isCodeModeControlTool);
+        expect(isAgentToolExecutionAvailable(control!)).toBe(true);
+      }
+    } else {
+      expect(guestTools.some(isCodeModeControlTool)).toBe(false);
+      expect(surface(guestTools)).not.toEqual(surface(ownerTools));
+      expect(guestPin).not.toBe(ownerPin);
+    }
+  },
+);
